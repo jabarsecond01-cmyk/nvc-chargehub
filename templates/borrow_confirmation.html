@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Rental Created · NVC ChargeHub{% endblock %}
+{% block content %}
+<section class="confirmation-wrap">
+  <div class="confirmation-card">
+    <div class="confirmation-check">✓</div>
+    <p class="eyebrow">Pickup request recorded</p>
+    <h1>Your pickup request is ready.</h1>
+    <p class="confirmation-lead">Show this rental code to station staff to collect the unit. Hourly billing starts only after staff confirms pickup.</p>
+    <div class="rental-code">{{ rental_code }}</div>
+    <dl class="receipt-list">
+      <div><dt>Borrower</dt><dd>{{ borrower_name }}</dd></div>
+      <div><dt>Station</dt><dd>{{ station_name }}</dd></div>
+      <div><dt>Powerbank ID</dt><dd>{{ asset_tag }}</dd></div>
+      <div><dt>Hourly rate</dt><dd>{{ hourly_rate|money }} per hour</dd></div>
+      <div><dt>Final charge</dt><dd>Calculated at return, prorated by the minute</dd></div>
+    </dl>
+    <p class="return-note">Return the powerbank to NVC staff when finished. Staff will confirm the return, calculate the final charge, and record payment.</p>
+    <a class="button primary-button full-button" href="{{ url_for('home') }}">Back to ChargeHub</a>
+  </div>
+</section>
+{% endblock %}

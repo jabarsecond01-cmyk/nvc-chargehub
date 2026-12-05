@@ -1,0 +1,359 @@
+{% extends "base.html" %}
+{% block title %}Management · NVC ChargeHub{% endblock %}
+{% block content %}
+{% macro field_help(field_id, label, explanation) -%}
+<details class="field-help"><summary aria-label="Help for {{ label }}" aria-describedby="{{ field_id }}-help">i</summary><span id="{{ field_id }}-help" class="field-help-text" role="tooltip">{{ explanation }}</span></details>
+{%- endmacro %}
+<section class="admin-heading" id="dashboard">
+  <div>
+    <p class="eyebrow">NVC staff portal</p>
+    <h1>Management dashboard</h1>
+    <p>Signed in as {{ session.get('admin_name') }}. Updates are saved to the local MySQL database.</p>
+  </div>
+  <div class="admin-heading-actions">
+    <a class="button secondary-button" href="{{ url_for('admin_dashboard') }}">Refresh</a>
+    <a class="button secondary-button" href="{{ url_for('home') }}">Borrower page ↗</a>
+  </div>
+</section>
+
+<section class="admin-stats" aria-label="Campus overview">
+  <article class="metric-card metric-blue">
+    <span class="metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.8 5.2 12h4.4l-.8 9.2L18.8 10h-4.6L16 2.8z"/></svg></span>
+    <div class="metric-copy"><span>Active stations</span><strong>{{ "{:,}".format(totals.stations) }}</strong></div>
+  </article>
+  <article class="metric-card metric-green">
+    <span class="metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="17" height="10" rx="2"/><path d="M22 10v4M7 10h3v4H7z"/></svg></span>
+    <div class="metric-copy"><span>Total powerbanks</span><strong>{{ "{:,}".format(totals.units) }}</strong></div>
+  </article>
+  <article class="metric-card metric-violet">
+    <span class="metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></svg></span>
+    <div class="metric-copy"><span>Available now</span><strong>{{ "{:,}".format(totals.available) }}</strong></div>
+  </article>
+  <article class="metric-card metric-orange">
+    <span class="metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg></span>
+    <div class="metric-copy"><span>Active rentals</span><strong>{{ "{:,}".format(totals.active_rentals) }}</strong></div>
+  </article>
+</section>
+
+<section class="admin-section" id="stations">
+  <div class="admin-section-heading">
+    <div><p class="eyebrow">Campus locations</p><h2>Rental stations</h2><p>Add, rename, deactivate, or transfer powerbanks to another active station. Borrowed units stay until returned.</p></div>
+    <details class="create-disclosure">
+      <summary class="button primary-button">+ Add station</summary>
+      <form class="create-form" action="{{ url_for('save_station') }}" method="post" data-cancel-close="true">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="field"><span>Station name</span><input name="name" maxlength="120" placeholder="New station name" required></label>
+        <label class="field"><span>Location details</span><input name="location_description" maxlength="255" placeholder="Building or floor (optional)"></label>
+        <div class="form-actions">
+          <button class="button secondary-button" type="reset" data-cancel-close="true">Cancel</button>
+          <button class="button primary-button" type="submit">Add station</button>
+        </div>
+      </form>
+    </details>
+  </div>
+  <div class="table-toolbar">
+    <label class="table-search"><span aria-hidden="true">⌕</span><input id="stationFilter" type="search" placeholder="Search stations" data-filter-target="#stationList"></label>
+    <button class="button tonal-button small-button" type="button" data-filter-reset="#stationFilter">Reset filter</button>
+    <span class="filter-count" data-filter-count="stationList">{{ stations|length }} shown</span>
+  </div>
+  <div class="data-list" id="stationList">
+    {% for station in stations %}
+      {% set transfer_destinations = stations | selectattr("is_active") | selectattr("id", "ne", station.id) | list %}
+      <article class="station-admin-row" data-filter-item>
+        <div class="record-summary">
+          <div><strong>{{ station.name }}</strong><small>{{ station.location_description or "NVC campus" }}</small></div>
+          <span class="status-badge {{ 'available' if station.is_active else 'inactive' }}">{{ "Active" if station.is_active else "Inactive" }}</span>
+          <span class="stock-label">{{ station.available_count }}/{{ station.unit_count }} available</span>
+        </div>
+        <div class="row-actions">
+          <details class="edit-disclosure">
+            <summary class="button small-button secondary-button">Edit</summary>
+            <form class="edit-form" action="{{ url_for('save_station') }}" method="post" data-cancel-close="true">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="station_id" value="{{ station.id }}">
+              <label class="field"><span>Station name</span><input name="name" value="{{ station.name }}" maxlength="120" required></label>
+              <label class="field"><span>Location details</span><input name="location_description" value="{{ station.location_description }}" maxlength="255"></label>
+              <div class="form-actions">
+                <button class="button secondary-button" type="reset" data-cancel-close="true">Cancel</button>
+                <button class="button primary-button" type="submit">Save changes</button>
+              </div>
+            </form>
+          </details>
+          <form action="{{ url_for('toggle_station', station_id=station.id) }}" method="post" data-confirm="{{ 'Deactivate ' if station.is_active else 'Activate ' }}{{ station.name }}?">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="button small-button {% if station.is_active %}danger-button{% else %}tonal-button{% endif %}" type="submit">
+              {{ "Deactivate" if station.is_active else "Activate" }}
+            </button>
+          </form>
+          {% if station.unit_count and transfer_destinations %}
+            <details class="edit-disclosure">
+              <summary class="button small-button tonal-button">Transfer all</summary>
+              <form class="edit-form transfer-form" action="{{ url_for('transfer_station_powerbanks', station_id=station.id) }}" method="post" data-confirm="Transfer all non-borrowed powerbanks from {{ station.name }} to the selected station?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <p class="form-section-label">Transfer station inventory</p>
+                <label class="field"><span>Destination station</span><select name="destination_station_id" required><option value="">Choose active station</option>{% for destination in transfer_destinations %}<option value="{{ destination.id }}">{{ destination.name }}</option>{% endfor %}</select></label>
+                <p class="transfer-note">All non-borrowed units will move. Borrowed units stay until returned, and rental history is preserved.</p>
+                <div class="form-actions"><button class="button primary-button" type="submit">Transfer powerbanks</button></div>
+              </form>
+            </details>
+          {% endif %}
+          {% if not station.unit_count and not station.rental_count %}
+            <form action="{{ url_for('delete_station', station_id=station.id) }}" method="post" data-confirm="Permanently delete {{ station.name }}? This cannot be undone.">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="button small-button danger-button" type="submit">Delete</button>
+            </form>
+          {% else %}
+            {% if station.rental_count %}
+              <a class="button small-button text-button borrower-history-link" href="#rentals" data-rental-history-filter="{{ station.name }}" title="Filter recent rental records for this station">History</a>
+              <span class="protected-note" title="Rental history is retained">History protected</span>
+            {% else %}
+              <span class="protected-note" title="Transfer inventory before deleting this station">Transfer inventory before deleting</span>
+            {% endif %}
+          {% endif %}
+        </div>
+      </article>
+    {% else %}
+      <p class="empty-state">No stations configured.</p>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="admin-section" id="inventory">
+  <div class="admin-section-heading">
+    <div><p class="eyebrow">Devices, specifications, and pricing</p><h2>Powerbank inventory</h2><p>Manage each powerbank and its model details together. Retire units with rental history instead of deleting them.</p></div>
+    <details class="create-disclosure">
+      <summary class="button primary-button">+ Add powerbank</summary>
+      <form class="create-form powerbank-create-form" action="{{ url_for('save_powerbank') }}" method="post" data-cancel-close="true">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <p class="form-section-label">Model details</p>
+        <label class="field"><span class="field-label"><span>Model name</span>{{ field_help("model-name", "Model name", "Enter the brand or model printed on the powerbank or its packaging, for example Ugreen 20,000 mAh.") }}</span><input name="model_name" maxlength="100" placeholder="e.g. FastCharge 10000" required></label>
+        <label class="field"><span class="field-label"><span>Capacity (mAh)</span>{{ field_help("capacity", "Capacity", "Enter the battery capacity in mAh from the device label or manufacturer specifications, for example 20000.") }}</span><input name="capacity_mah" type="number" min="1" max="100000" required></label>
+        <label class="field"><span class="field-label"><span>Ports / connectors</span>{{ field_help("ports", "Ports and connectors", "List the connectors available on the powerbank, such as USB-C, USB-A, or Lightning.") }}</span><input name="ports" maxlength="120" placeholder="USB-C, Lightning" required></label>
+        <label class="field"><span class="field-label"><span>Output (W)</span>{{ field_help("output", "Output", "Enter the maximum charging output in watts from the manufacturer specifications, for example 20.") }}</span><input name="output_watts" type="number" min="0" max="9999.99" step="0.01" value="0"></label>
+        <label class="field"><span class="field-label"><span>Hourly rate (₱/hour)</span>{{ field_help("hourly-rate", "Hourly rate", "Enter the amount charged per hour. Billing starts when staff confirms pickup, is prorated by the minute, and is finalized at return. Rate changes apply to future rental requests only.") }}</span><input name="rental_price" type="number" min="0" max="999999.99" step="0.01" required></label>
+        <label class="field"><span class="field-label"><span>Description / notes</span>{{ field_help("description", "Description and notes", "Optional details that help staff distinguish this powerbank, such as its color or other identifying features.") }}</span><input name="description" maxlength="1000" placeholder="Optional model information"></label>
+        <p class="form-section-label">Individual unit</p>
+        <label class="field"><span class="field-label"><span>Asset tag</span>{{ field_help("asset-tag", "Asset tag", "A unique tracking ID for this physical powerbank. Example: NVC-PB-001. Use a different tag for each unit; it is separate from the model name and serial number.") }}</span><input name="asset_tag" maxlength="64" placeholder="e.g. NVC-PB-001" required></label>
+        <label class="field"><span class="field-label"><span>Serial number (optional)</span>{{ field_help("serial-number", "Serial number", "Optional manufacturer's serial number printed on the powerbank or its box. It differs from the asset tag you assign.") }}</span><input name="serial_number" maxlength="100"></label>
+        <label class="field"><span class="field-label"><span>Station</span>{{ field_help("station", "Station", "Choose the active station where this powerbank will be placed and made available to borrowers.") }}</span><select name="station_id" required><option value="">Choose station</option>{% for station in stations if station.is_active %}<option value="{{ station.id }}">{{ station.name }}</option>{% endfor %}</select></label>
+        <div class="form-actions full-span">
+          <button class="button secondary-button" type="reset" data-cancel-close="true">Cancel</button>
+          <button class="button primary-button" type="submit">Add powerbank</button>
+        </div>
+      </form>
+    </details>
+  </div>
+  <div class="table-toolbar">
+    <label class="table-search"><span aria-hidden="true">⌕</span><input id="unitFilter" type="search" placeholder="Search asset, model, station, or status" data-filter-target="#unitTable"></label>
+    <button class="button tonal-button small-button" type="button" data-filter-reset="#unitFilter">Reset filter</button>
+    <span class="filter-count" data-filter-count="unitTable">{{ powerbanks|length }} shown</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Asset tag</th><th>Model details</th><th>Hourly rate</th><th>Station</th><th>Serial number</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody id="unitTable">
+      {% for unit in powerbanks %}
+        {% set transfer_destinations = stations | selectattr("is_active") | selectattr("id", "ne", unit.station_id) | list %}
+        <tr data-filter-item>
+          <td data-label="Asset tag"><strong>{{ unit.asset_tag }}</strong></td>
+          <td data-label="Model details">
+            <strong>{{ unit.model_name }}</strong>
+            <small class="table-subline">{{ "{:,}".format(unit.capacity_mah) }} mAh · {{ unit.output_watts }} W · {{ unit.ports }}</small>
+            {% if unit.description %}<small class="table-subline">{{ unit.description }}</small>{% endif %}
+            <span class="status-badge {{ 'available' if unit.model_is_active else 'inactive' }}">{{ "Model active" if unit.model_is_active else "Model inactive" }}</span>
+          </td>
+          <td data-label="Hourly rate">{{ unit.rental_price|money }}/hour</td>
+          <td data-label="Station">{{ unit.station_name }}</td>
+          <td data-label="Serial number">{{ unit.serial_number or "—" }}</td>
+          <td data-label="Status"><span class="status-badge {{ unit.status }}">{{ unit.status|capitalize }}</span></td>
+          <td data-label="Actions">
+            <div class="row-actions">
+              <details class="edit-disclosure">
+                <summary class="button small-button secondary-button">Edit model</summary>
+                <form class="edit-form model-edit-form" action="{{ url_for('save_model') }}" method="post" data-cancel-close="true">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="model_id" value="{{ unit.model_id }}">
+                  <p class="form-section-label">Edit model details</p>
+                  <label class="field"><span>Model name</span><input name="name" value="{{ unit.model_name }}" maxlength="100" required></label>
+                  <label class="field"><span>Capacity (mAh)</span><input name="capacity_mah" type="number" min="1" max="100000" value="{{ unit.capacity_mah }}" required></label>
+                  <label class="field"><span>Ports / connectors</span><input name="ports" value="{{ unit.ports }}" maxlength="120" required></label>
+                  <label class="field"><span>Output (W)</span><input name="output_watts" type="number" min="0" max="9999.99" step="0.01" value="{{ unit.output_watts }}"></label>
+                  <label class="field"><span>Hourly rate (₱/hour)</span><input name="rental_price" type="number" min="0" max="999999.99" step="0.01" value="{{ unit.rental_price }}" required></label>
+                  <label class="field"><span>Description</span><input name="description" value="{{ unit.description or '' }}" maxlength="1000"></label>
+                  <div class="form-actions">
+                    <button class="button secondary-button" type="reset" data-cancel-close="true">Cancel</button>
+                    <button class="button primary-button" type="submit">Save model</button>
+                  </div>
+                </form>
+              </details>
+              <form action="{{ url_for('toggle_model', model_id=unit.model_id) }}" method="post" data-confirm="{{ 'Deactivate ' if unit.model_is_active else 'Activate ' }}{{ unit.model_name }}?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="button small-button {% if unit.model_is_active %}danger-button{% else %}tonal-button{% endif %}" type="submit">
+                  {{ "Deactivate model" if unit.model_is_active else "Activate model" }}
+                </button>
+              </form>
+              {% if unit.status != "borrowed" %}
+                {% if transfer_destinations %}
+                  <details class="edit-disclosure">
+                    <summary class="button small-button tonal-button">Transfer</summary>
+                    <form class="edit-form transfer-form" action="{{ url_for('transfer_powerbank', powerbank_id=unit.id) }}" method="post" data-confirm="Transfer {{ unit.asset_tag }} to the selected station?">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <p class="form-section-label">Transfer powerbank</p>
+                      <label class="field"><span>Destination station</span><select name="destination_station_id" required><option value="">Choose active station</option>{% for destination in transfer_destinations %}<option value="{{ destination.id }}">{{ destination.name }}</option>{% endfor %}</select></label>
+                      <p class="transfer-note">Rental history will stay unchanged.</p>
+                      <div class="form-actions"><button class="button primary-button" type="submit">Transfer powerbank</button></div>
+                    </form>
+                  </details>
+                {% endif %}
+                <details class="edit-disclosure">
+                  <summary class="button small-button secondary-button">Edit unit</summary>
+                  <form class="edit-form" action="{{ url_for('update_powerbank', powerbank_id=unit.id) }}" method="post" data-cancel-close="true">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <label class="field"><span>Serial number</span><input value="{{ unit.serial_number or '' }}" name="serial_number" maxlength="100"></label>
+                    <label class="field"><span>Station</span><select name="station_id" required>{% for station in stations if station.is_active %}<option value="{{ station.id }}" {% if station.id == unit.station_id %}selected{% endif %}>{{ station.name }}</option>{% endfor %}</select></label>
+                    <label class="field"><span>Status</span><select name="status" required>{% for status in ["available", "maintenance", "retired"] %}<option value="{{ status }}" {% if status == unit.status %}selected{% endif %}>{{ status|capitalize }}</option>{% endfor %}</select></label>
+                    <div class="form-actions">
+                      <button class="button secondary-button" type="reset" data-cancel-close="true">Cancel</button>
+                      <button class="button primary-button" type="submit">Save changes</button>
+                    </div>
+                  </form>
+                </details>
+                {% if not unit.rental_count %}
+                  <form action="{{ url_for('delete_powerbank', powerbank_id=unit.id) }}" method="post" data-confirm="Permanently delete powerbank {{ unit.asset_tag }}? This cannot be undone.">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="button small-button danger-button" type="submit">Delete</button>
+                  </form>
+                {% else %}
+                  <a class="button small-button text-button borrower-history-link" href="#rentals" data-rental-history-filter="{{ unit.asset_tag }}" title="Filter recent rental records for this powerbank">History</a>
+                  <span class="protected-note" title="Rental history is retained">History protected</span>
+                {% endif %}
+              {% else %}
+                <span class="protected-note">Confirm return before editing</span>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td class="empty-cell" colspan="7">No powerbanks have been added to inventory.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+</section>
+
+<section class="admin-section" id="rentals">
+  <div class="admin-section-heading">
+    <div><p class="eyebrow">Checkout and returns</p><h2>Rentals</h2><p>Confirm pickup to start hourly billing. Confirm return to calculate the final charge, then record payment. Active totals are estimates refreshed when this page loads. The dashboard lists the latest 150 rentals; export the complete history for audit.</p></div>
+    <div class="admin-heading-actions">
+      <a class="button secondary-button" href="{{ url_for('export_rentals') }}">Export Excel (.xlsx)</a>
+      <button class="button secondary-button" type="button" data-print>Print</button>
+    </div>
+  </div>
+  <div class="table-toolbar">
+    <label class="table-search"><span aria-hidden="true">⌕</span><input id="rentalFilter" type="search" placeholder="Search code, borrower, contact, ID number, station, or status" data-filter-target="#rentalTable"></label>
+    <button class="button tonal-button small-button" type="button" data-filter-reset="#rentalFilter">Reset filter</button>
+    <span class="filter-count" data-filter-count="rentalTable">{{ rentals|length }} shown</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table rental-table">
+      <thead><tr><th>Rental / borrower</th><th>Powerbank</th><th>Stations</th><th>Charge / payment</th><th>Status</th><th>Pickup / rental time</th><th>Actions</th></tr></thead>
+      <tbody id="rentalTable">
+      {% for rental in rentals %}
+        <tr data-filter-item>
+          <td data-label="Rental / borrower"><strong>{{ rental.rental_code }}</strong><small class="table-subline">{{ rental.borrower_name }} · {{ rental.borrower_phone }}</small><small class="table-subline">NVC ID: {{ rental.borrower_id_number or "—" }}</small></td>
+          <td data-label="Powerbank">{{ rental.asset_tag }}<small class="table-subline">{{ rental.model_name }}</small></td>
+          <td data-label="Stations">{{ rental.station_name }}
+            {% if rental.return_station_name %}<small class="table-subline">Returned at {{ rental.return_station_name }}</small>{% endif %}
+          </td>
+          <td data-label="Charge / payment">
+            <strong>{{ rental.current_fee|money }}</strong>
+            {% if rental.hourly_rate is not none %}
+              <small class="table-subline">{{ rental.hourly_rate|money }}/hour · {% if rental.status == "active" and not rental.picked_up_at %}No charge until pickup{% elif rental.status == "active" %}Current estimate · due at return{% else %}Final charge{% endif %}</small>
+              {% if rental.status == "returned" %}<small class="table-subline"><span class="status-badge {{ rental.payment_status }}">{{ rental.payment_status|capitalize }}</span></small>{% endif %}
+            {% else %}
+              <small class="table-subline">Fixed fee · legacy rental</small>
+              <small class="table-subline"><span class="status-badge {{ rental.payment_status }}">{{ rental.payment_status|capitalize }}</span></small>
+            {% endif %}
+          </td>
+          <td data-label="Status">
+            {% if rental.status == "active" and rental.hourly_rate is not none and not rental.picked_up_at %}
+              <span class="status-badge active">Awaiting pickup</span>
+            {% else %}
+              <span class="status-badge {{ rental.status }}">{{ rental.status|capitalize }}</span>
+            {% endif %}
+          </td>
+          <td data-label="Pickup / rental time">
+            {% if rental.hourly_rate is not none %}
+              {{ rental.picked_up_at.strftime("%b %d, %Y %I:%M %p") if rental.picked_up_at else "Awaiting pickup" }}
+            {% else %}
+              {{ rental.borrowed_at.strftime("%b %d, %Y %I:%M %p") if rental.borrowed_at else "—" }}
+            {% endif %}
+          </td>
+          <td data-label="Actions">
+            <div class="row-actions rental-actions">
+              <button class="button small-button text-button" type="button" data-dialog-target="rental-detail-{{ rental.id }}">View details</button>
+              {% if rental.payment_status != "paid" and (rental.status == "returned" or rental.hourly_rate is none) %}
+                <form action="{{ url_for('record_payment', rental_id=rental.id) }}" method="post" data-confirm="Record {{ rental.current_fee|money }} as received for {{ rental.rental_code }}?">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="button small-button secondary-button" type="submit">Record payment</button>
+                </form>
+              {% endif %}
+              {% if rental.status == "active" and rental.payment_status != "paid" and (rental.hourly_rate is none or not rental.picked_up_at) %}
+                <form action="{{ url_for('cancel_unpaid_rental', rental_id=rental.id) }}" method="post" data-confirm="Cancel rental {{ rental.rental_code }} before pickup and return the unit to available inventory?">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="button small-button danger-button" type="submit">Cancel rental</button>
+                </form>
+              {% endif %}
+              {% if rental.status == "active" and rental.hourly_rate is not none and not rental.picked_up_at %}
+                <form action="{{ url_for('confirm_pickup', rental_id=rental.id) }}" method="post" data-confirm="Confirm that {{ rental.asset_tag }} has been handed to the borrower? Hourly billing starts now.">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="button small-button primary-button" type="submit">Confirm pickup</button>
+                </form>
+              {% elif rental.status == "active" %}
+                <form action="{{ url_for('confirm_return', rental_id=rental.id) }}" method="post" data-confirm="Confirm the return of {{ rental.asset_tag }}? The system calculates the final hourly charge through now; record payment after receiving it.">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <select name="return_station_id" aria-label="Return station" required>
+                    <option value="">Return station</option>
+                    {% for station in stations if station.is_active %}
+                      <option value="{{ station.id }}" {% if station.id == rental.station_id %}selected{% endif %}>{{ station.name }}</option>
+                    {% endfor %}
+                  </select>
+                  <button class="button small-button primary-button" type="submit" {% if rental.hourly_rate is none and rental.payment_status != "paid" %}disabled title="Record the payment first"{% endif %}>Confirm return</button>
+                </form>
+              {% else %}
+                {% if rental.staff_name %}<small class="protected-note">Confirmed by {{ rental.staff_name }}</small>{% endif %}
+              {% endif %}
+            </div>
+            <dialog class="detail-dialog" id="rental-detail-{{ rental.id }}" aria-labelledby="rental-detail-title-{{ rental.id }}">
+              <div class="dialog-heading">
+                <div><p class="eyebrow">Rental record</p><h2 id="rental-detail-title-{{ rental.id }}">{{ rental.rental_code }}</h2></div>
+                <button class="dialog-x" type="button" aria-label="Close rental details" data-close-dialog>×</button>
+              </div>
+              <dl class="detail-list">
+                <div><dt>Borrower</dt><dd>{{ rental.borrower_name }}</dd></div>
+                <div><dt>Contact</dt><dd>{{ rental.borrower_phone }}</dd></div>
+                <div><dt>NVC student/staff ID</dt><dd>{{ rental.borrower_id_number or "—" }}</dd></div>
+                <div><dt>Powerbank</dt><dd>{{ rental.asset_tag }} · {{ rental.model_name }}</dd></div>
+                <div><dt>Borrowed from</dt><dd>{{ rental.station_name }}</dd></div>
+                <div><dt>Returned to</dt><dd>{{ rental.return_station_name or "Not returned yet" }}</dd></div>
+                <div><dt>Hourly rate</dt><dd>{% if rental.hourly_rate is not none %}{{ rental.hourly_rate|money }} per hour{% else %}Fixed fee (legacy rental){% endif %}</dd></div>
+                <div><dt>Current / final charge</dt><dd>{{ rental.current_fee|money }}{% if rental.status == "returned" or rental.hourly_rate is none %} · {{ rental.payment_status|capitalize }}{% elif rental.picked_up_at %} · current estimate; due at return{% else %} · no charge until pickup{% endif %}</dd></div>
+                <div><dt>Rental status</dt><dd>{% if rental.status == "active" and rental.hourly_rate is not none and not rental.picked_up_at %}Awaiting pickup{% else %}{{ rental.status|capitalize }}{% endif %}</dd></div>
+                <div><dt>Request created</dt><dd>{{ rental.borrowed_at.strftime("%b %d, %Y %I:%M %p") if rental.borrowed_at else "—" }}</dd></div>
+                <div><dt>Picked up</dt><dd>{{ rental.picked_up_at.strftime("%b %d, %Y %I:%M %p") if rental.picked_up_at else ("Not picked up yet" if rental.hourly_rate is not none else "Legacy rental") }}</dd></div>
+                <div><dt>Returned</dt><dd>{{ rental.returned_at.strftime("%b %d, %Y %I:%M %p") if rental.returned_at else "—" }}</dd></div>
+                <div><dt>Confirmed by</dt><dd>{{ rental.staff_name or "—" }}</dd></div>
+              </dl>
+              <div class="dialog-actions"><button class="button secondary-button" type="button" data-close-dialog>Close</button></div>
+            </dialog>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td class="empty-cell" colspan="7">No rentals have been recorded.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

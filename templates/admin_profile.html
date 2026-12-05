@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+
+{% block title %}My Profile · NVC ChargeHub{% endblock %}
+
+{% block content %}
+<div class="profile-page">
+  <div class="admin-heading profile-heading">
+    <div>
+      <p class="eyebrow">Staff settings</p>
+      <h1>My profile</h1>
+      <p>Update your staff account details and password.</p>
+    </div>
+  </div>
+
+  <div class="profile-grid">
+    <section class="admin-section profile-card">
+      <div class="admin-section-heading">
+        <div><p class="eyebrow">Account details</p><h2>Edit profile</h2></div>
+      </div>
+      <div class="profile-summary">
+        <img
+          id="profileImagePreview"
+          class="profile-image-preview"
+          src="{{ url_for('profile_image', filename=profile.profile_image) if profile.profile_image else url_for('static', filename='profile-placeholder.svg') }}"
+          data-original-src="{{ url_for('profile_image', filename=profile.profile_image) if profile.profile_image else url_for('static', filename='profile-placeholder.svg') }}"
+          alt="Profile picture preview">
+        <div>
+          <strong>{{ profile.display_name }}</strong>
+          <span>{{ profile.role }}</span>
+        </div>
+      </div>
+      <form action="{{ url_for('update_admin_profile') }}" method="post" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="field">
+          <span>Full name</span>
+          <input name="display_name" value="{{ profile.display_name }}" maxlength="120" autocomplete="name" required>
+        </label>
+        <label class="field">
+          <span>Profile picture</span>
+          <input id="profileImageInput" name="profile_image" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
+          <small id="profileImageHelp" aria-live="polite">JPEG, PNG, or WebP; maximum 2 MB. Select a picture to preview it.</small>
+          {% if profile.role == 'Owner' %}
+            <small>This picture is also displayed on the public borrower page.</small>
+          {% endif %}
+        </label>
+        <label class="field">
+          <span>Username</span>
+          <input name="username" value="{{ profile.username }}" minlength="3" maxlength="80" pattern="[A-Za-z0-9_.-]+" autocomplete="username" required>
+          <small>Use 3 to 80 letters, numbers, dots, underscores, or hyphens.</small>
+        </label>
+        <label class="field">
+          <span>Current password</span>
+          <input name="current_password" type="password" autocomplete="current-password" required>
+          <small>Confirm your password to save profile changes.</small>
+        </label>
+        <div class="form-actions">
+          <button class="button secondary-button" type="reset">Cancel</button>
+          <button class="button primary-button" type="submit">Save profile</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="admin-section profile-card">
+      <div class="admin-section-heading">
+        <div><p class="eyebrow">Account security</p><h2>Change password</h2></div>
+      </div>
+      <form action="{{ url_for('change_admin_password') }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="field">
+          <span>Current password</span>
+          <input name="current_password" type="password" autocomplete="current-password" required>
+        </label>
+        <label class="field">
+          <span>New password</span>
+          <input name="new_password" type="password" minlength="12" autocomplete="new-password" required>
+          <small>Use at least 12 characters.</small>
+        </label>
+        <label class="field">
+          <span>Confirm new password</span>
+          <input name="confirm_password" type="password" minlength="12" autocomplete="new-password" required>
+        </label>
+        <div class="form-actions">
+          <button class="button primary-button" type="submit">Change password</button>
+        </div>
+      </form>
+    </section>
+  </div>
+</div>
+{% endblock %}

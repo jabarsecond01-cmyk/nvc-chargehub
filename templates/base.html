@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101923">
+  <title>{% block title %}NVC ChargeHub{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <script defer src="{{ url_for('static', filename='app.js') }}"></script>
+</head>
+{% if session.get('admin_id') %}
+  {% set profile_avatar_src = url_for('profile_image', filename=session.get('admin_profile_image')) if session.get('admin_profile_image') else url_for('static', filename='profile-placeholder.svg') %}
+{% else %}
+  {% set profile_avatar_src = url_for('public_profile_image') %}
+{% endif %}
+{% set staff_layout = session.get('admin_id') and request.endpoint in ('admin_dashboard', 'admin_profile') %}
+<body class="{{ 'staff-layout-page' if staff_layout else 'public-layout-page' }}">
+  {% if staff_layout %}
+    <div class="staff-shell" id="staffShell">
+      <aside class="staff-sidebar" id="staffSidebar" aria-label="Staff navigation">
+        <a class="brand sidebar-brand" href="{{ url_for('admin_dashboard') }}#dashboard">
+          <span class="brand-mark" aria-hidden="true">⚡</span>
+          <span class="sidebar-brand-copy"><strong>NVC ChargeHub</strong><small>Campus powerbank rental</small></span>
+        </a>
+        <nav class="sidebar-nav" aria-label="Management sections">
+          {% if 'management' in menu_permissions %}
+            <a class="sidebar-link" href="{{ url_for('admin_dashboard') }}#dashboard" title="Dashboard" aria-label="Dashboard">
+              <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></svg><span>Dashboard</span>
+            </a>
+          {% endif %}
+          {% if 'stations' in menu_permissions %}
+            <a class="sidebar-link" href="{{ url_for('admin_dashboard') }}#stations" title="Stations" aria-label="Stations">
+              <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Stations</span>
+            </a>
+          {% endif %}
+          {% if 'inventory' in menu_permissions %}
+            <a class="sidebar-link" href="{{ url_for('admin_dashboard') }}#inventory" title="Inventory" aria-label="Inventory">
+              <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 9-4 9 4-9 4zM3 7v10l9 4 9-4V7M12 11v10"/></svg><span>Inventory</span>
+            </a>
+          {% endif %}
+          {% if 'rentals' in menu_permissions %}
+            <a class="sidebar-link" href="{{ url_for('admin_dashboard') }}#rentals" title="Rentals" aria-label="Rentals">
+              <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7v5l3 2"/></svg><span>Rentals</span>
+            </a>
+          {% endif %}
+        </nav>
+        <div class="sidebar-bottom">
+          <a class="sidebar-link" href="{{ url_for('home') }}" title="Borrower page" aria-label="Borrower page">
+            <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5M5 9v11h14V9M9 20v-6h6v6"/></svg><span>Borrower page</span>
+          </a>
+        </div>
+      </aside>
+      <button class="sidebar-scrim" id="sidebarScrim" type="button" aria-label="Close navigation" tabindex="-1"></button>
+      <div class="staff-content">
+  {% endif %}
+  <header class="site-header {{ 'staff-topbar' if staff_layout else '' }}">
+    {% if staff_layout %}
+      <button class="sidebar-toggle" id="sidebarToggle" type="button" aria-label="Collapse navigation" aria-controls="staffSidebar" aria-expanded="true">
+        <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <a class="brand staff-brand" href="{{ url_for('admin_dashboard') }}#dashboard">
+        <span class="brand-mark" aria-hidden="true">⚡</span>
+        <span><strong>NVC ChargeHub</strong><small>Campus powerbank rental</small></span>
+      </a>
+    {% else %}
+      <a class="brand" href="{{ url_for('home') }}">
+        <span class="brand-mark" aria-hidden="true">⚡</span>
+        <span><strong>NVC ChargeHub</strong><small>Campus powerbank rental</small></span>
+      </a>
+    {% endif %}
+    <div class="header-actions">
+      <span class="campus-label" aria-label="Selected campus: NVC Aklan campus">
+        <i></i><span class="campus-name">NVC Aklan campus</span><span class="campus-short">NVC</span>
+      </span>
+      <details class="profile-menu">
+        <summary class="profile-menu-trigger" aria-label="Open profile and settings" aria-controls="profileDropdown">
+          <img src="{{ profile_avatar_src }}" alt="">
+          {% if session.get('admin_id') %}<span class="profile-menu-status" aria-label="Signed in"></span>{% endif %}
+        </summary>
+        <div class="profile-dropdown" id="profileDropdown">
+          {% if session.get('admin_id') %}
+            <a class="profile-dropdown-user" href="{{ url_for('admin_profile') }}">
+              <span class="dropdown-avatar-wrap">
+                <img class="dropdown-avatar" src="{{ profile_avatar_src }}" alt="">
+                <span class="profile-menu-status" aria-hidden="true"></span>
+              </span>
+              <span class="profile-dropdown-identity">
+                <strong>{{ session.get('admin_name') }}</strong>
+                <small>{{ session.get('admin_role', 'Staff') }}</small>
+              </span>
+            </a>
+            <nav class="profile-menu-links" aria-label="Profile and management options">
+              {% if 'edit_profile' in menu_permissions %}
+                <a class="profile-menu-item" href="{{ url_for('admin_profile') }}">
+                  <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4-.8L19 8a2.8 2.8 0 0 0-4-4L4 15zM13 6l4 4"/></svg>
+                  <span>Edit Profile</span>
+                </a>
+              {% endif %}
+              {% if 'theme' in menu_permissions %}
+                <button class="profile-menu-item theme-toggle" id="themeToggle" type="button">
+                  <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/></svg>
+                  <span>Theme</span>
+                  <span class="menu-item-hint" aria-hidden="true">◐</span>
+                </button>
+              {% endif %}
+              {% if 'management' in menu_permissions %}
+                <a class="profile-menu-item" href="{{ url_for('admin_dashboard') }}">
+                  <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18M10 12v2h4v-2"/></svg>
+                  <span>Management</span>
+                </a>
+              {% endif %}
+              {% if 'stations' in menu_permissions %}
+                <a class="profile-menu-item" href="{{ url_for('admin_dashboard') }}#stations">
+                  <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+                  <span>Stations</span>
+                </a>
+              {% endif %}
+              {% if 'inventory' in menu_permissions %}
+                <a class="profile-menu-item" href="{{ url_for('admin_dashboard') }}#inventory">
+                  <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 9-4 9 4-9 4zM3 7v10l9 4 9-4V7M12 11v10"/></svg>
+                  <span>Inventory</span>
+                </a>
+              {% endif %}
+              {% if 'rentals' in menu_permissions %}
+                <a class="profile-menu-item" href="{{ url_for('admin_dashboard') }}#rentals">
+                  <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7v5l3 2"/></svg>
+                  <span>Rentals</span>
+                </a>
+              {% endif %}
+            </nav>
+            {% if 'sign_out' in menu_permissions %}
+              <form class="profile-menu-signout" action="{{ url_for('admin_logout') }}" method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="profile-menu-item" type="submit">
+                  <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg>
+                  <span>Sign out</span>
+                </button>
+              </form>
+            {% endif %}
+          {% else %}
+            <div class="profile-dropdown-guest">
+              <img class="dropdown-avatar" src="{{ profile_avatar_src }}" alt="">
+              <strong>Campus staff</strong>
+              <small>Sign in to manage ChargeHub.</small>
+            </div>
+            <nav class="profile-menu-links" aria-label="Profile options">
+              {% if 'theme' in menu_permissions %}
+                <button class="profile-menu-item theme-toggle" id="themeToggle" type="button">
+                  <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/></svg>
+                  <span>Theme</span>
+                </button>
+              {% endif %}
+              {% if 'staff_login' in menu_permissions %}
+                <a class="profile-menu-item" href="{{ url_for('admin_login') }}">
+                  <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg>
+                  <span>Staff sign in</span>
+                </a>
+              {% endif %}
+            </nav>
+          {% endif %}
+        </div>
+      </details>
+    </div>
+  </header>
+
+  <main class="site-main {{ 'staff-main' if staff_layout else '' }}">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="flash-stack" aria-live="polite">
+          {% for category, message in messages %}
+            <div class="flash {{ category }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">
+    <span>Northwestern Visayan Colleges · Aklan</span>
+    <span>Borrow, charge, return.</span>
+  </footer>
+  {% if staff_layout %}
+    </div>
+    </div>
+  {% endif %}
+  <dialog class="action-dialog" id="actionConfirm" aria-labelledby="actionConfirmTitle">
+    <div class="dialog-heading">
+      <div>
+        <p class="eyebrow">Please confirm</p>
+        <h2 id="actionConfirmTitle">Confirm this action</h2>
+      </div>
+      <button class="dialog-x" type="button" aria-label="Close confirmation" data-close-dialog>×</button>
+    </div>
+    <p id="actionConfirmMessage" class="dialog-message"></p>
+    <div class="dialog-actions">
+      <button class="button secondary-button" id="cancelConfirmation" type="button">Cancel</button>
+      <button class="button primary-button" id="confirmAction" type="button">Confirm</button>
+    </div>
+  </dialog>
+</body>
+</html>

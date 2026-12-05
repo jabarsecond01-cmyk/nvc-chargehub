@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Staff Sign In · NVC ChargeHub{% endblock %}
+{% block content %}
+<section class="login-layout">
+  <div class="login-message">
+    <p class="eyebrow">NVC staff access</p>
+    <h1>Rental and station management.</h1>
+    <p>Sign in to manage campus stations, powerbank inventory, rental prices, payments, and staff-confirmed returns.</p>
+  </div>
+  <form class="login-card" action="{{ url_for('admin_login_post') }}" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <span class="form-icon">⌑</span>
+    <p class="eyebrow">Management portal</p>
+    <h2>Staff sign in</h2>
+    <label class="field">
+      <span>Username</span>
+      <input name="username" type="text" autocomplete="username" maxlength="80" required autofocus>
+    </label>
+    <label class="field">
+      <span>Password</span>
+      <input name="password" type="password" autocomplete="current-password" required>
+    </label>
+    <div class="form-actions">
+      <a class="button secondary-button" href="{{ url_for('home') }}">Cancel</a>
+      <button class="button secondary-button" type="reset">Clear</button>
+      <button class="button primary-button" type="submit">Sign in</button>
+    </div>
+    <p class="form-privacy">Admin accounts are created from the project command line. Student logins are not used.</p>
+  </form>
+</section>
+{% endblock %}

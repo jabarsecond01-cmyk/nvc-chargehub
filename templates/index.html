@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Borrow a Powerbank · NVC ChargeHub{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="hero-copy">
+    <span class="eyebrow"><span class="live-dot"></span> Powerbank rental for the NVC campus</span>
+    <h1>Stay powered.<br><span>Keep moving.</span></h1>
+    <p>Borrow a portable powerbank from an NVC station. No account or login needed—provide your name, NVC ID number, and contact number.</p>
+    <a class="button primary-button" href="#borrow">Borrow a powerbank <span aria-hidden="true">↓</span></a>
+    <div class="hero-note"><span class="secure-mark">✓</span> NVC Aklan locations only</div>
+  </div>
+  <div class="hero-art" aria-label="Powerbank charging illustration" role="img">
+    <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+    <div class="charge-card"><span class="charge-lightning">⚡</span><strong>CHARGED</strong><small>Ready when you are</small></div>
+    <span class="spark spark-a">✦</span><span class="spark spark-b">✧</span>
+  </div>
+</section>
+
+<section class="station-section" id="stations">
+  <div class="section-heading">
+    <div><p class="eyebrow">On campus</p><h2>Find a rental station</h2></div>
+    <span class="count-pill">{{ stations|length }} locations</span>
+  </div>
+  {% if station_inventory %}
+    <div class="station-grid">
+      {% for station in station_inventory %}
+        <article class="station-card">
+          <span class="station-pin">⌖</span>
+          <div class="station-copy"><h3>{{ station.name }}</h3><p>{{ station.location_description or "NVC campus" }}</p></div>
+          <span class="stock-pill {% if station.available_count == 0 %}empty{% endif %}">
+            {{ station.available_count }} available
+          </span>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="empty-state">No active rental stations are configured. Please check with NVC staff.</div>
+  {% endif %}
+</section>
+
+<section class="borrow-layout" id="borrow">
+  <div class="borrow-intro">
+    <p class="eyebrow">Quick and simple</p>
+    <h2>Borrow in<br>three steps.</h2>
+    <ol class="steps-list">
+      <li><span>1</span><div><strong>Enter your details</strong><small>Full name, NVC student or school staff ID number, and contact number—no account needed.</small></div></li>
+      <li><span>2</span><div><strong>Choose your station and unit</strong><small>Check the powerbank type, price, and availability.</small></div></li>
+      <li><span>3</span><div><strong>Pick up, then return</strong><small>Show your code to staff. Hourly billing starts when staff confirms pickup; the total is calculated at return.</small></div></li>
+    </ol>
+  </div>
+
+  <form class="borrow-card" action="{{ url_for('borrow_powerbank') }}" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-heading">
+      <span class="form-icon">⚡</span>
+      <div><p class="eyebrow">New rental</p><h2>Borrow a powerbank</h2></div>
+    </div>
+    <aside class="borrow-requirements" aria-labelledby="borrowRequirementsTitle">
+      <strong id="borrowRequirementsTitle">Borrowing requirement</strong>
+      <p>Your NVC student or school staff ID number is required. Enter your own NVC-issued ID number; staff may verify it before lending the powerbank.</p>
+    </aside>
+    <label class="field">
+      <span>Full name</span>
+      <input name="borrower_name" type="text" autocomplete="name" maxlength="120" placeholder="Enter your name" required>
+    </label>
+    <label class="field">
+      <span>NVC student or school staff ID number <span class="field-required">Required</span></span>
+      <input name="borrower_id_number" type="text" autocomplete="off" maxlength="64" placeholder="Enter your NVC ID number" aria-describedby="borrowerIdHelp" required>
+      <small id="borrowerIdHelp">Use the ID number assigned to you by NVC. Staff may verify it at pickup.</small>
+    </label>
+    <label class="field">
+      <span>Contact number</span>
+      <input name="borrower_phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="20" placeholder="e.g. 09XXXXXXXXX" required>
+      <small>We use this to identify your active rental.</small>
+    </label>
+    <div class="field-pair">
+      <label class="field">
+        <span>Rental station</span>
+        <select id="borrowStationSelect" name="station_id" required {% if not stations %}disabled{% endif %}>
+          <option value="">Select a station</option>
+          {% for station in stations %}
+            <option value="{{ station.id }}">{{ station.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        <span>Powerbank type</span>
+        <select id="borrowModelSelect" name="model_id" required disabled>
+          <option value="">Choose a station first</option>
+          {% for model in models %}
+            <option value="{{ model.id }}"
+                    data-station-id="{{ model.station_id }}"
+                    data-available-count="{{ model.available_count }}"
+                    data-rented-count="{{ model.rented_count }}"
+                    {% if model.available_count == 0 %}disabled{% endif %}
+                    hidden>
+              {{ model.name }} · {{ model.rental_price|money }}/hour ·
+              {% if model.available_count > 0 %}
+                {{ model.available_count }} available{% if model.rented_count %} · {{ model.rented_count }} rented{% endif %}
+              {% else %}
+                Unavailable · rented
+              {% endif %}
+            </option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+    <p class="form-hint" id="borrowAvailabilityHint" role="status" aria-live="polite">
+      {% if models %}
+        Choose a station to see its available powerbanks. Rented units will be marked unavailable.
+      {% else %}
+        No powerbanks are stocked at active stations. Please check with NVC staff.
+      {% endif %}
+    </p>
+    <div class="form-actions">
+      <button class="button secondary-button" type="reset">Clear form</button>
+      <button class="button primary-button" type="submit" {% if not has_available_powerbanks or not stations %}disabled{% endif %}>
+        Create rental <span aria-hidden="true">→</span>
+      </button>
+    </div>
+    <p class="form-privacy">Rental information is handled by NVC staff for checkout and return confirmation.</p>
+  </form>
+</section>
+{% endblock %}

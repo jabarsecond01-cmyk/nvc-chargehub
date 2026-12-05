@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · NVC ChargeHub{% endblock %}
+{% block content %}
+<section class="error-card">
+  <span class="form-icon">!</span>
+  <p class="eyebrow">ChargeHub</p>
+  <h1>{{ title }}</h1>
+  <p>{{ message }}</p>
+  <a class="button primary-button" href="{{ url_for('home') }}">Try again</a>
+</section>
+{% endblock %}
