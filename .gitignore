@@ -3,3 +3,4 @@
 __pycache__/
 *.py[cod]
 instance/profile_uploads/
+public/static/

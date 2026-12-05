@@ -83,3 +83,10 @@ CREATE TABLE IF NOT EXISTS rentals (
     CONSTRAINT fk_rentals_admin FOREIGN KEY (return_confirmed_by)
         REFERENCES admins (id) ON UPDATE CASCADE ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS profile_images (
+    filename VARCHAR(48) NOT NULL,
+    image_data LONGBLOB NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (filename)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

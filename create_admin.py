@@ -1,11 +1,10 @@
-import os
 import re
 from getpass import getpass
 
-import mysql.connector
 from dotenv import load_dotenv
-from mysql.connector import IntegrityError
 from werkzeug.security import generate_password_hash
+
+from db import DATABASE_ERROR_TYPES, DATABASE_INTEGRITY_ERROR_TYPES, connect_database
 
 load_dotenv()
 
@@ -28,17 +27,8 @@ def main():
     if password != confirmation:
         raise SystemExit("The passwords did not match.")
 
-    config = {
-        "host": os.getenv("DB_HOST", "127.0.0.1"),
-        "port": int(os.getenv("DB_PORT", "3306")),
-        "user": os.getenv("DB_USER", "root"),
-        "password": os.getenv("DB_PASSWORD", ""),
-        "database": os.getenv("DB_NAME", "chargehub_nvc"),
-        "charset": "utf8mb4",
-    }
-
     try:
-        connection = mysql.connector.connect(**config)
+        connection = connect_database()
         cursor = connection.cursor()
         cursor.execute(
             "INSERT INTO admins (username, display_name, password_hash, role) VALUES (%s, %s, %s, %s)",
@@ -47,10 +37,10 @@ def main():
         connection.commit()
         cursor.close()
         connection.close()
-    except IntegrityError:
+    except DATABASE_INTEGRITY_ERROR_TYPES:
         raise SystemExit("That admin username already exists.")
-    except mysql.connector.Error as error:
-        raise SystemExit(f"Could not create the admin account. Check MySQL and your .env settings.\n{error}")
+    except DATABASE_ERROR_TYPES as error:
+        raise SystemExit(f"Could not create the admin account. Check your database connection settings.\n{error}")
 
     print(f"{role} account '{username}' created.")
 

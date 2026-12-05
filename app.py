@@ -8,15 +8,20 @@ from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
 
-import mysql.connector
 from PIL import Image, ImageOps, UnidentifiedImageError
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from dotenv import load_dotenv
-from flask import Flask, Response, abort, flash, redirect, render_template, request, send_from_directory, session, url_for
-from mysql.connector import IntegrityError
+from flask import Flask, Response, abort, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
+
+from db import (
+    DATABASE_ERROR_TYPES,
+    DATABASE_INTEGRITY_ERROR_TYPES,
+    connect_database,
+    using_postgres,
+)
 
 load_dotenv()
 
@@ -29,23 +34,9 @@ ROLE_PERMISSIONS = {
 GUEST_PERMISSIONS = frozenset({"theme", "staff_login"})
 
 
-def database_config(include_database=True):
-    config = {
-        "host": os.getenv("DB_HOST", "127.0.0.1"),
-        "port": int(os.getenv("DB_PORT", "3306")),
-        "user": os.getenv("DB_USER", "root"),
-        "password": os.getenv("DB_PASSWORD", ""),
-        "charset": "utf8mb4",
-        "collation": "utf8mb4_unicode_ci",
-    }
-    if include_database:
-        config["database"] = os.getenv("DB_NAME", "chargehub_nvc")
-    return config
-
-
 @contextmanager
 def database_connection():
-    connection = mysql.connector.connect(**database_config())
+    connection = connect_database()
     try:
         yield connection
     finally:
@@ -55,6 +46,8 @@ def database_connection():
 app = Flask(__name__)
 secret_key = os.getenv("CHARGEHUB_SECRET_KEY")
 if not secret_key or secret_key == "replace-this-with-a-long-random-value":
+    if using_postgres():
+        raise RuntimeError("CHARGEHUB_SECRET_KEY must be configured when using DATABASE_URL.")
     secret_key = secrets.token_hex(32)
 app.config.update(
     SECRET_KEY=secret_key,
@@ -97,14 +90,17 @@ def protect_post_requests():
             abort(400, description="The form expired or could not be verified. Reload the page and try again.")
 
 
-@app.errorhandler(mysql.connector.Error)
 def handle_database_error(error):
     app.logger.exception("Database operation failed")
     return render_template(
         "error.html",
         title="Database unavailable",
-        message="The MySQL database could not complete this request. Check that MySQL is running in XAMPP and that the database settings are correct.",
+        message="The database could not complete this request. Check the database connection settings and try again.",
     ), 503
+
+
+for database_error_type in DATABASE_ERROR_TYPES:
+    app.register_error_handler(database_error_type, handle_database_error)
 
 
 @app.errorhandler(400)
@@ -172,13 +168,10 @@ def save_profile_image(upload):
         raise ValueError("Choose a valid JPEG, PNG, or WebP image.") from error
 
     filename = f"{uuid.uuid4().hex}.webp"
-    os.makedirs(app.config["PROFILE_UPLOAD_FOLDER"], exist_ok=True)
-    with open(os.path.join(app.config["PROFILE_UPLOAD_FOLDER"], filename), "xb") as image_file:
-        image_file.write(output.getvalue())
-    return filename
+    return filename, output.getvalue()
 
 
-def remove_profile_image(filename):
+def remove_legacy_profile_image(filename):
     if not filename or not re.fullmatch(r"[a-f0-9]{32}\.webp", filename):
         return
     try:
@@ -187,6 +180,35 @@ def remove_profile_image(filename):
         pass
     except OSError:
         app.logger.exception("Could not remove an old profile image.")
+
+
+def get_profile_image_data(filename):
+    with database_connection() as connection:
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT image_data FROM profile_images WHERE filename = %s",
+            (filename,),
+        )
+        image = cursor.fetchone()
+        cursor.close()
+
+    if image:
+        return bytes(image["image_data"])
+
+    try:
+        with open(os.path.join(app.config["PROFILE_UPLOAD_FOLDER"], filename), "rb") as image_file:
+            return image_file.read()
+    except FileNotFoundError:
+        return None
+
+
+def elapsed_minutes_sql():
+    if using_postgres():
+        return (
+            "FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - r.picked_up_at)) "
+            "/ 60)::INTEGER AS elapsed_minutes"
+        )
+    return "TIMESTAMPDIFF(MINUTE, r.picked_up_at, CURRENT_TIMESTAMP) AS elapsed_minutes"
 
 
 def valid_id(value):
@@ -364,7 +386,7 @@ def borrow_powerbank():
                 ),
             )
             connection.commit()
-        except mysql.connector.Error:
+        except DATABASE_ERROR_TYPES:
             connection.rollback()
             raise
         finally:
@@ -453,12 +475,10 @@ def admin_profile():
 def profile_image(filename):
     if not re.fullmatch(r"[a-f0-9]{32}\.webp", filename):
         abort(404)
-    response = send_from_directory(
-        app.config["PROFILE_UPLOAD_FOLDER"],
-        filename,
-        mimetype="image/webp",
-        max_age=0,
-    )
+    image_data = get_profile_image_data(filename)
+    if image_data is None:
+        abort(404)
+    response = Response(image_data, mimetype="image/webp")
     response.headers["Cache-Control"] = "private, no-store"
     return response
 
@@ -485,12 +505,10 @@ def public_profile_image():
     if not re.fullmatch(r"[a-f0-9]{32}\.webp", filename):
         abort(404)
 
-    response = send_from_directory(
-        app.config["PROFILE_UPLOAD_FOLDER"],
-        filename,
-        mimetype="image/webp",
-        max_age=0,
-    )
+    image_data = get_profile_image_data(filename)
+    if image_data is None:
+        abort(404)
+    response = Response(image_data, mimetype="image/webp")
     response.headers["Cache-Control"] = "public, max-age=0, must-revalidate"
     return response
 
@@ -514,60 +532,67 @@ def update_admin_profile():
 
     upload = request.files.get("profile_image")
     new_image_filename = None
+    new_image_data = None
     if upload and upload.filename:
         try:
-            new_image_filename = save_profile_image(upload)
+            new_image_filename, new_image_data = save_profile_image(upload)
         except ValueError as error:
             flash(str(error), "error")
             return redirect(url_for("admin_profile"))
 
     profile_saved = False
     old_image_filename = None
-    try:
-        with database_connection() as connection:
-            connection.start_transaction()
-            cursor = connection.cursor(dictionary=True)
+    with database_connection() as connection:
+        connection.start_transaction()
+        cursor = connection.cursor(dictionary=True)
+        try:
+            admin = get_current_admin(cursor, lock=True)
+            if not admin:
+                connection.rollback()
+                session.clear()
+                flash("Your staff account could not be found. Please sign in again.", "error")
+                return redirect(url_for("admin_login"))
+            if not check_password_hash(admin["password_hash"], current_password):
+                connection.rollback()
+                flash("Your current password was not correct.", "error")
+                return redirect(url_for("admin_profile"))
+
+            old_image_filename = admin["profile_image"]
+            profile_image_filename = new_image_filename or old_image_filename
             try:
-                admin = get_current_admin(cursor, lock=True)
-                if not admin:
-                    connection.rollback()
-                    session.clear()
-                    flash("Your staff account could not be found. Please sign in again.", "error")
-                    return redirect(url_for("admin_login"))
-                if not check_password_hash(admin["password_hash"], current_password):
-                    connection.rollback()
-                    flash("Your current password was not correct.", "error")
-                    return redirect(url_for("admin_profile"))
-
-                old_image_filename = admin["profile_image"]
-                profile_image_filename = new_image_filename or old_image_filename
-                try:
+                if new_image_filename:
                     cursor.execute(
-                        """
-                        UPDATE admins
-                        SET username = %s, display_name = %s, profile_image = %s
-                        WHERE id = %s
-                        """,
-                        (username, display_name, profile_image_filename, session["admin_id"]),
+                        "INSERT INTO profile_images (filename, image_data) VALUES (%s, %s)",
+                        (new_image_filename, new_image_data),
                     )
-                    connection.commit()
-                except IntegrityError:
-                    connection.rollback()
-                    flash("That username is already in use.", "error")
-                else:
-                    profile_saved = True
-                    session["admin_name"] = display_name
-                    session["admin_profile_image"] = profile_image_filename
-                    flash("Your staff profile was updated.", "success")
-            finally:
-                cursor.close()
+                cursor.execute(
+                    """
+                    UPDATE admins
+                    SET username = %s, display_name = %s, profile_image = %s
+                    WHERE id = %s
+                    """,
+                    (username, display_name, profile_image_filename, session["admin_id"]),
+                )
+                if new_image_filename and old_image_filename:
+                    cursor.execute(
+                        "DELETE FROM profile_images WHERE filename = %s",
+                        (old_image_filename,),
+                    )
+                connection.commit()
+            except DATABASE_INTEGRITY_ERROR_TYPES:
+                connection.rollback()
+                flash("That username is already in use.", "error")
+            else:
+                profile_saved = True
+                session["admin_name"] = display_name
+                session["admin_profile_image"] = profile_image_filename
+                flash("Your staff profile was updated.", "success")
+        finally:
+            cursor.close()
 
-        if profile_saved and new_image_filename and old_image_filename:
-            remove_profile_image(old_image_filename)
-        return redirect(url_for("admin_profile"))
-    finally:
-        if new_image_filename and not profile_saved:
-            remove_profile_image(new_image_filename)
+    if profile_saved and new_image_filename and old_image_filename:
+        remove_legacy_profile_image(old_image_filename)
+    return redirect(url_for("admin_profile"))
 
 
 @app.post("/admin/profile/password")
@@ -651,10 +676,10 @@ def get_admin_data(connection):
     )
     powerbanks = cursor.fetchall()
     cursor.execute(
-        """
+        f"""
         SELECT r.id, r.rental_code, r.borrower_name, r.borrower_phone,
                r.borrower_id_number, r.hourly_rate, r.picked_up_at,
-               TIMESTAMPDIFF(MINUTE, r.picked_up_at, CURRENT_TIMESTAMP) AS elapsed_minutes,
+               {elapsed_minutes_sql()},
                r.rental_fee, r.payment_status, r.status, r.borrowed_at,
                r.returned_at, r.station_id, r.returned_to_station_id,
                p.asset_tag, m.name AS model_name,
@@ -759,7 +784,7 @@ def save_station():
                 )
                 flash("Station added.", "success")
             connection.commit()
-        except IntegrityError:
+        except DATABASE_INTEGRITY_ERROR_TYPES:
             connection.rollback()
             flash("A station with that name already exists.", "error")
         finally:
@@ -802,7 +827,7 @@ def toggle_station(station_id):
     with database_connection() as connection:
         cursor = connection.cursor()
         cursor.execute(
-            "UPDATE stations SET is_active = NOT is_active WHERE id = %s",
+            "UPDATE stations SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = %s",
             (station_id,),
         )
         connection.commit()
@@ -926,7 +951,7 @@ def save_model():
                 )
                 connection.commit()
                 flash("Powerbank model and hourly rate saved.", "success")
-        except IntegrityError:
+        except DATABASE_INTEGRITY_ERROR_TYPES:
             connection.rollback()
             flash("The model could not be saved because its data conflicts with an existing record.", "error")
         finally:
@@ -940,7 +965,7 @@ def toggle_model(model_id):
     with database_connection() as connection:
         cursor = connection.cursor()
         cursor.execute(
-            "UPDATE powerbank_models SET is_active = NOT is_active WHERE id = %s",
+            "UPDATE powerbank_models SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = %s",
             (model_id,),
         )
         connection.commit()
@@ -989,15 +1014,28 @@ def save_powerbank():
             flash("Choose an active station.", "error")
             return redirect(url_for("admin_dashboard") + "#inventory")
         try:
-            cursor.execute(
-                """
-                INSERT INTO powerbank_models
-                    (name, capacity_mah, ports, output_watts, description, rental_price)
-                VALUES (%s, %s, %s, %s, %s, %s)
-                """,
-                (model_name, capacity, ports, output_watts, description, rental_price),
-            )
-            model_id = cursor.lastrowid
+            model_values = (model_name, capacity, ports, output_watts, description, rental_price)
+            if using_postgres():
+                cursor.execute(
+                    """
+                    INSERT INTO powerbank_models
+                        (name, capacity_mah, ports, output_watts, description, rental_price)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    model_values,
+                )
+                model_id = cursor.fetchone()[0]
+            else:
+                cursor.execute(
+                    """
+                    INSERT INTO powerbank_models
+                        (name, capacity_mah, ports, output_watts, description, rental_price)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """,
+                    model_values,
+                )
+                model_id = cursor.lastrowid
             cursor.execute(
                 """
                 INSERT INTO powerbanks (asset_tag, serial_number, model_id, station_id)
@@ -1007,7 +1045,7 @@ def save_powerbank():
             )
             connection.commit()
             flash("Powerbank and model added to station inventory.", "success")
-        except IntegrityError:
+        except DATABASE_INTEGRITY_ERROR_TYPES:
             connection.rollback()
             flash("That asset tag is already in use.", "error")
         finally:
@@ -1281,14 +1319,14 @@ def export_rentals():
     with database_connection() as connection:
         cursor = connection.cursor(dictionary=True)
         cursor.execute(
-            """
+            f"""
             SELECT r.rental_code, r.borrower_name, r.borrower_phone,
                    r.borrower_id_number,
                    p.asset_tag, m.name AS model_name, s.name AS borrowed_at_station,
                    return_station.name AS returned_to_station,
                    r.hourly_rate, r.rental_fee, r.payment_status, r.status,
                    r.borrowed_at, r.picked_up_at,
-                   TIMESTAMPDIFF(MINUTE, r.picked_up_at, CURRENT_TIMESTAMP) AS elapsed_minutes,
+                   {elapsed_minutes_sql()},
                    r.returned_at, a.display_name AS return_confirmed_by
             FROM rentals AS r
             JOIN powerbanks AS p ON p.id = r.powerbank_id
@@ -1399,10 +1437,10 @@ def confirm_return(rental_id):
             cursor.close()
             return redirect(url_for("admin_dashboard") + "#rentals")
         cursor.execute(
-            """
+            f"""
             SELECT r.powerbank_id, r.payment_status, r.status, r.hourly_rate,
                    r.picked_up_at, r.rental_fee,
-                   TIMESTAMPDIFF(MINUTE, r.picked_up_at, CURRENT_TIMESTAMP) AS elapsed_minutes,
+                   {elapsed_minutes_sql()},
                    p.status AS powerbank_status
             FROM rentals AS r
             JOIN powerbanks AS p ON p.id = r.powerbank_id
@@ -1476,10 +1514,11 @@ if __name__ == "__main__":
             cursor.execute("SELECT 1")
             cursor.fetchone()
             cursor.close()
-    except mysql.connector.Error as error:
+    except DATABASE_ERROR_TYPES as error:
+        database_name = "PostgreSQL" if using_postgres() else "XAMPP MySQL"
         raise SystemExit(
-            "Cannot connect to the XAMPP MySQL database. Start MySQL in the XAMPP Control Panel, "
-            "run setup_database.py, and check your .env settings.\n"
+            f"Cannot connect to the {database_name} database. Check your database connection settings "
+            "and run setup_database.py.\n"
             f"Database error: {error}"
         )
 

@@ -5,6 +5,8 @@ from pathlib import Path
 import mysql.connector
 from dotenv import load_dotenv
 
+from db import DATABASE_ERROR_TYPES, connect_database, using_postgres
+
 load_dotenv()
 
 
@@ -22,6 +24,55 @@ def admin_column_exists(cursor, database_name, column_name):
 
 
 def main():
+    if using_postgres():
+        try:
+            connection = connect_database()
+            try:
+                cursor = connection.cursor()
+                try:
+                    schema_path = Path(__file__).parent / "database" / "schema.postgresql.sql"
+                    for statement in schema_path.read_text(encoding="utf-8").split(";"):
+                        statement = statement.strip()
+                        if statement:
+                            cursor.execute(statement)
+
+                    cursor.execute("SELECT COUNT(*) FROM stations")
+                    if cursor.fetchone()[0] == 0:
+                        cursor.executemany(
+                            "INSERT INTO stations (name, location_description) VALUES (%s, %s)",
+                            [
+                                ("ASQ Building", "NVC campus"),
+                                ("RSQ Building", "NVC campus"),
+                                ("NVC Gym", "NVC campus"),
+                            ],
+                        )
+                    for table_name in ("admins", "stations", "powerbank_models", "powerbanks", "rentals"):
+                        cursor.execute(
+                            f"""
+                            SELECT setval(
+                                pg_get_serial_sequence('{table_name}', 'id'),
+                                COALESCE(MAX(id), 1),
+                                MAX(id) IS NOT NULL
+                            )
+                            FROM {table_name}
+                            """
+                        )
+                    connection.commit()
+                finally:
+                    cursor.close()
+            finally:
+                connection.close()
+        except DATABASE_ERROR_TYPES as error:
+            raise SystemExit(
+                "Could not set up the PostgreSQL database. Check DATABASE_URL and try again.\n"
+                f"Database error: {error}"
+            )
+
+        print("PostgreSQL database is ready.")
+        print("Seeded stations: ASQ Building, RSQ Building, NVC Gym.")
+        print("Add powerbank models and individual units from the admin dashboard.")
+        return
+
     database_name = os.getenv("DB_NAME", "chargehub_nvc")
     if not re.fullmatch(r"[A-Za-z0-9_]+", database_name):
         raise SystemExit("DB_NAME may contain only letters, numbers, and underscores.")
